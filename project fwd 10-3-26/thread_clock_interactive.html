@@ -1,0 +1,966 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Thread-Based Digital Clock</title>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@300;500;700&display=swap" rel="stylesheet">
+<style>
+  /* ── CSS Reset & Variables ─────────────────────────────── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg:        #05080f;
+    --panel:     #0b1120;
+    --border:    #1a2840;
+    --accent1:   #00e5ff;   /* cyan  – Main Clock */
+    --accent2:   #76ff03;   /* lime  – Stopwatch  */
+    --accent3:   #ff6d00;   /* amber – Alarm      */
+    --accent4:   #d500f9;   /* violet– Timer      */
+    --dim:       #2a3a55;
+    --text:      #c5d8f0;
+    --muted:     #4a6080;
+    --glow1:     0 0 12px #00e5ff88, 0 0 30px #00e5ff33;
+    --glow2:     0 0 12px #76ff0388, 0 0 30px #76ff0333;
+    --glow3:     0 0 12px #ff6d0088, 0 0 30px #ff6d0033;
+    --glow4:     0 0 12px #d500f988, 0 0 30px #d500f933;
+  }
+
+  body {
+    background: var(--bg);
+    font-family: 'Rajdhani', sans-serif;
+    color: var(--text);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 16px 40px;
+    overflow-x: hidden;
+  }
+
+  /* scanline overlay */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background: repeating-linear-gradient(
+      to bottom,
+      transparent 0px,
+      transparent 3px,
+      rgba(0,0,0,0.18) 3px,
+      rgba(0,0,0,0.18) 4px
+    );
+    pointer-events: none;
+    z-index: 1000;
+  }
+
+  /* ── Header ─────────────────────────────────────────────── */
+  header {
+    text-align: center;
+    margin-bottom: 28px;
+  }
+  .title-badge {
+    display: inline-block;
+    font-size: 11px;
+    letter-spacing: 4px;
+    color: var(--accent1);
+    background: rgba(0,229,255,0.08);
+    border: 1px solid rgba(0,229,255,0.25);
+    padding: 4px 16px;
+    border-radius: 2px;
+    margin-bottom: 10px;
+    text-transform: uppercase;
+  }
+  h1 {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: clamp(1.4rem, 4vw, 2.2rem);
+    color: #fff;
+    letter-spacing: 2px;
+    text-shadow: var(--glow1);
+  }
+  .subtitle {
+    font-size: 14px;
+    color: var(--muted);
+    margin-top: 4px;
+    letter-spacing: 1px;
+  }
+
+  /* ── Main clock display ─────────────────────────────────── */
+  .clock-hero {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: clamp(3rem, 12vw, 7rem);
+    color: var(--accent1);
+    text-shadow: var(--glow1);
+    letter-spacing: 0.08em;
+    line-height: 1;
+    margin-bottom: 6px;
+    transition: color 0.3s;
+    cursor: default;
+    user-select: none;
+  }
+  .date-display {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: clamp(0.8rem, 2vw, 1.1rem);
+    color: var(--muted);
+    letter-spacing: 3px;
+    text-align: center;
+    margin-bottom: 28px;
+  }
+
+  /* ── Thread cards grid ──────────────────────────────────── */
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 16px;
+    width: 100%;
+    max-width: 1100px;
+    margin-bottom: 24px;
+  }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 18px 20px;
+    position: relative;
+    overflow: hidden;
+    transition: border-color 0.3s, box-shadow 0.3s;
+  }
+  .card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    border-radius: 6px 6px 0 0;
+    transition: opacity 0.3s;
+  }
+  .card.c1::before { background: var(--accent1); box-shadow: var(--glow1); }
+  .card.c2::before { background: var(--accent2); box-shadow: var(--glow2); }
+  .card.c3::before { background: var(--accent3); box-shadow: var(--glow3); }
+  .card.c4::before { background: var(--accent4); box-shadow: var(--glow4); }
+  .card.c1:hover { border-color: var(--accent1); box-shadow: var(--glow1); }
+  .card.c2:hover { border-color: var(--accent2); box-shadow: var(--glow2); }
+  .card.c3:hover { border-color: var(--accent3); box-shadow: var(--glow3); }
+  .card.c4:hover { border-color: var(--accent4); box-shadow: var(--glow4); }
+
+  .card-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .thread-label {
+    font-size: 11px;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .status-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--dim);
+    transition: background 0.3s, box-shadow 0.3s;
+  }
+  .status-dot.alive {
+    animation: pulse-dot 1.2s ease-in-out infinite;
+  }
+  .card.c1 .status-dot.alive { background: var(--accent1); box-shadow: var(--glow1); }
+  .card.c2 .status-dot.alive { background: var(--accent2); box-shadow: var(--glow2); }
+  .card.c3 .status-dot.alive { background: var(--accent3); box-shadow: var(--glow3); }
+  .card.c4 .status-dot.alive { background: var(--accent4); box-shadow: var(--glow4); }
+
+  @keyframes pulse-dot {
+    0%,100% { opacity: 1; transform: scale(1); }
+    50%      { opacity: 0.4; transform: scale(0.7); }
+  }
+
+  .card-value {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: clamp(1.4rem, 3.5vw, 2rem);
+    margin-bottom: 10px;
+    letter-spacing: 0.05em;
+    transition: color 0.3s;
+  }
+  .card.c1 .card-value { color: var(--accent1); }
+  .card.c2 .card-value { color: var(--accent2); }
+  .card.c3 .card-value { color: var(--accent3); }
+  .card.c4 .card-value { color: var(--accent4); }
+
+  .card-meta {
+    font-size: 12px;
+    color: var(--muted);
+    letter-spacing: 1px;
+    margin-bottom: 14px;
+    min-height: 16px;
+  }
+
+  /* thread activity bar */
+  .activity-bar {
+    height: 4px;
+    background: var(--border);
+    border-radius: 2px;
+    overflow: hidden;
+    margin-bottom: 14px;
+  }
+  .activity-fill {
+    height: 100%;
+    border-radius: 2px;
+    width: 0%;
+    transition: width 0.9s linear;
+  }
+  .card.c1 .activity-fill { background: var(--accent1); }
+  .card.c2 .activity-fill { background: var(--accent2); }
+  .card.c3 .activity-fill { background: var(--accent3); }
+  .card.c4 .activity-fill { background: var(--accent4); }
+
+  /* controls inside cards */
+  .card-controls { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn {
+    font-family: 'Rajdhani', sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    padding: 5px 14px;
+    border: 1px solid;
+    border-radius: 3px;
+    background: transparent;
+    cursor: pointer;
+    transition: background 0.2s, color 0.2s;
+  }
+  .btn-start { border-color: currentColor; }
+  .btn-start:hover { background: currentColor; color: var(--bg); }
+  .btn-stop { border-color: var(--dim); color: var(--muted); }
+  .btn-stop:hover { border-color: #f44336; color: #f44336; }
+  .btn-reset { border-color: var(--dim); color: var(--muted); }
+  .btn-reset:hover { border-color: var(--text); color: var(--text); }
+
+  .card.c1 .btn-start { color: var(--accent1); }
+  .card.c2 .btn-start { color: var(--accent2); }
+  .card.c3 .btn-start { color: var(--accent3); }
+  .card.c4 .btn-start { color: var(--accent4); }
+
+  /* alarm input */
+  .alarm-input-row { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+  input[type="time"] {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    color: var(--accent3);
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 14px;
+    padding: 4px 10px;
+    outline: none;
+    transition: border-color 0.2s;
+    flex: 1;
+  }
+  input[type="time"]:focus { border-color: var(--accent3); }
+
+  /* timer input */
+  .timer-inputs { display: flex; gap: 6px; margin-bottom: 10px; }
+  .timer-field { display: flex; flex-direction: column; align-items: center; gap: 2px; flex: 1; }
+  .timer-field input[type="number"] {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    color: var(--accent4);
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 13px;
+    padding: 4px 6px;
+    text-align: center;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+  .timer-field input:focus { border-color: var(--accent4); }
+  .timer-field label { font-size: 10px; color: var(--muted); letter-spacing: 1px; }
+
+  /* ── Thread log ─────────────────────────────────────────── */
+  .log-panel {
+    width: 100%;
+    max-width: 1100px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 16px 20px;
+    margin-bottom: 24px;
+  }
+  .log-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 10px;
+  }
+  .log-title {
+    font-size: 11px;
+    letter-spacing: 3px;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .log-clear {
+    font-family: 'Rajdhani', sans-serif;
+    font-size: 11px;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    background: transparent;
+    border: 1px solid var(--dim);
+    color: var(--muted);
+    padding: 2px 10px;
+    border-radius: 2px;
+    cursor: pointer;
+    transition: border-color 0.2s, color 0.2s;
+  }
+  .log-clear:hover { border-color: var(--text); color: var(--text); }
+  #logArea {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 12px;
+    line-height: 1.7;
+    color: var(--muted);
+    max-height: 160px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--dim) transparent;
+  }
+  #logArea::-webkit-scrollbar { width: 4px; }
+  #logArea::-webkit-scrollbar-thumb { background: var(--dim); border-radius: 2px; }
+  .log-entry { display: flex; gap: 10px; }
+  .log-ts { color: var(--dim); flex-shrink: 0; }
+  .log-c1 { color: var(--accent1); }
+  .log-c2 { color: var(--accent2); }
+  .log-c3 { color: var(--accent3); }
+  .log-c4 { color: var(--accent4); }
+
+  /* ── Code tabs ──────────────────────────────────────────── */
+  .code-section {
+    width: 100%;
+    max-width: 1100px;
+  }
+  .tabs {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+    margin-bottom: -1px;
+    position: relative;
+    z-index: 1;
+  }
+  .tab {
+    font-family: 'Rajdhani', sans-serif;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 2px;
+    text-transform: uppercase;
+    padding: 8px 18px;
+    border: 1px solid var(--border);
+    border-bottom: none;
+    border-radius: 4px 4px 0 0;
+    background: var(--panel);
+    color: var(--muted);
+    cursor: pointer;
+    transition: color 0.2s, background 0.2s;
+  }
+  .tab.active { background: #0d1828; color: #fff; border-color: var(--border); }
+  .tab[data-lang="java"].active   { color: var(--accent1); }
+  .tab[data-lang="html"].active   { color: var(--accent2); }
+  .tab[data-lang="css"].active    { color: var(--accent3); }
+  .tab[data-lang="python"].active { color: #ffd740; }
+  .tab[data-lang="cpp"].active    { color: var(--accent4); }
+
+  .code-panel {
+    background: #0d1828;
+    border: 1px solid var(--border);
+    border-radius: 0 4px 4px 4px;
+    padding: 20px;
+    overflow-x: auto;
+    max-height: 420px;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--dim) transparent;
+  }
+  .code-panel::-webkit-scrollbar { width: 4px; height: 4px; }
+  .code-panel::-webkit-scrollbar-thumb { background: var(--dim); border-radius: 2px; }
+  pre {
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 13px;
+    line-height: 1.65;
+    white-space: pre;
+    margin: 0;
+  }
+  .kw  { color: #80cbc4; } /* keyword  */
+  .cm  { color: #546e7a; font-style: italic; } /* comment */
+  .st  { color: #c3e88d; } /* string   */
+  .fn  { color: #82aaff; } /* function */
+  .nm  { color: #f78c6c; } /* number   */
+  .tp  { color: #c792ea; } /* type     */
+  .hl  { color: #ffd740; } /* highlight*/
+
+  /* alarm ring animation */
+  @keyframes alarm-ring {
+    0%,100% { transform: translateX(0); }
+    20%      { transform: translateX(-6px); }
+    40%      { transform: translateX(6px); }
+    60%      { transform: translateX(-4px); }
+    80%      { transform: translateX(4px); }
+  }
+  .ringing { animation: alarm-ring 0.5s ease 3; }
+</style>
+</head>
+<body>
+
+<!-- ── Header ──────────────────────────────────────────────── -->
+<header>
+  <div class="title-badge">Multi-Thread System</div>
+  <h1>DIGITAL CLOCK</h1>
+  <p class="subtitle">Four concurrent threads · Real-time execution</p>
+</header>
+
+<!-- ── Hero clock ──────────────────────────────────────────── -->
+<div id="heroClock" class="clock-hero">00:00:00</div>
+<div id="dateDisplay" class="date-display">...</div>
+
+<!-- ── Thread cards ─────────────────────────────────────────── -->
+<div class="grid">
+
+  <!-- Thread 1: Main Clock -->
+  <div class="card c1">
+    <div class="card-header">
+      <span class="thread-label">Thread-1 · Main Clock</span>
+      <div class="status-dot alive" id="dot1"></div>
+    </div>
+    <div class="card-value" id="t1val">00:00:00</div>
+    <div class="card-meta" id="t1meta">State: RUNNING · ticks: 0</div>
+    <div class="activity-bar"><div class="activity-fill" id="t1bar" style="width:100%"></div></div>
+    <div class="card-controls">
+      <button class="btn btn-stop" onclick="threadAction('t1','stop')">Stop</button>
+      <button class="btn btn-start" onclick="threadAction('t1','start')">Start</button>
+    </div>
+  </div>
+
+  <!-- Thread 2: Stopwatch -->
+  <div class="card c2">
+    <div class="card-header">
+      <span class="thread-label">Thread-2 · Stopwatch</span>
+      <div class="status-dot" id="dot2"></div>
+    </div>
+    <div class="card-value" id="t2val">00:00:00</div>
+    <div class="card-meta" id="t2meta">State: IDLE · laps: 0</div>
+    <div class="activity-bar"><div class="activity-fill" id="t2bar" style="width:0%"></div></div>
+    <div class="card-controls">
+      <button class="btn btn-start" onclick="threadAction('t2','start')">Start</button>
+      <button class="btn btn-stop"  onclick="threadAction('t2','stop')">Stop</button>
+      <button class="btn btn-reset" onclick="threadAction('t2','reset')">Reset</button>
+      <button class="btn btn-reset" onclick="threadAction('t2','lap')" style="color:#76ff03;border-color:#76ff03">Lap</button>
+    </div>
+  </div>
+
+  <!-- Thread 3: Alarm -->
+  <div class="card c3">
+    <div class="card-header">
+      <span class="thread-label">Thread-3 · Alarm</span>
+      <div class="status-dot" id="dot3"></div>
+    </div>
+    <div class="alarm-input-row">
+      <input type="time" id="alarmTime" />
+      <button class="btn btn-start" onclick="threadAction('t3','set')" style="color:var(--accent3);border-color:var(--accent3)">Set</button>
+    </div>
+    <div class="card-value" id="t3val">--:--:--</div>
+    <div class="card-meta" id="t3meta">State: IDLE · no alarm set</div>
+    <div class="activity-bar"><div class="activity-fill" id="t3bar"></div></div>
+    <div class="card-controls">
+      <button class="btn btn-stop" onclick="threadAction('t3','clear')">Clear</button>
+    </div>
+  </div>
+
+  <!-- Thread 4: Countdown Timer -->
+  <div class="card c4">
+    <div class="card-header">
+      <span class="thread-label">Thread-4 · Countdown</span>
+      <div class="status-dot" id="dot4"></div>
+    </div>
+    <div class="timer-inputs">
+      <div class="timer-field">
+        <input type="number" id="th" min="0" max="99" value="0" placeholder="0">
+        <label>HH</label>
+      </div>
+      <div class="timer-field">
+        <input type="number" id="tm" min="0" max="59" value="1" placeholder="0">
+        <label>MM</label>
+      </div>
+      <div class="timer-field">
+        <input type="number" id="ts" min="0" max="59" value="0" placeholder="0">
+        <label>SS</label>
+      </div>
+    </div>
+    <div class="card-value" id="t4val">00:01:00</div>
+    <div class="card-meta" id="t4meta">State: IDLE</div>
+    <div class="activity-bar"><div class="activity-fill" id="t4bar"></div></div>
+    <div class="card-controls">
+      <button class="btn btn-start" onclick="threadAction('t4','start')">Start</button>
+      <button class="btn btn-stop"  onclick="threadAction('t4','stop')">Pause</button>
+      <button class="btn btn-reset" onclick="threadAction('t4','reset')">Reset</button>
+    </div>
+  </div>
+
+</div><!-- /grid -->
+
+<!-- ── Thread log ──────────────────────────────────────────── -->
+<div class="log-panel">
+  <div class="log-header">
+    <span class="log-title">Thread Event Log</span>
+    <button class="log-clear" onclick="clearLog()">Clear</button>
+  </div>
+  <div id="logArea"></div>
+</div>
+
+<!-- ── Code Snippets ─────────────────────────────────────────── -->
+<div class="code-section">
+  <div class="tabs">
+    <div class="tab active" data-lang="java"   onclick="showTab('java')">Java</div>
+    <div class="tab"        data-lang="html"   onclick="showTab('html')">HTML/JS</div>
+    <div class="tab"        data-lang="css"    onclick="showTab('css')">CSS</div>
+    <div class="tab"        data-lang="python" onclick="showTab('python')">Python</div>
+    <div class="tab"        data-lang="cpp"    onclick="showTab('cpp')">C++</div>
+  </div>
+  <div class="code-panel">
+    <pre id="codeContent"></pre>
+  </div>
+</div>
+
+<!-- ──────────────── JavaScript ──────────────────────────────── -->
+<script>
+/* ── State ──────────────────────────────────────────────────── */
+const state = {
+  t1: { running: true,  ticks: 0,  interval: null },
+  t2: { running: false, elapsed: 0, laps: 0, interval: null },
+  t3: { running: false, alarm: null, interval: null },
+  t4: { running: false, total: 60, remaining: 60, interval: null }
+};
+
+/* ── Helpers ─────────────────────────────────────────────────── */
+const pad = n => String(n).padStart(2,'0');
+function fmt(sec) {
+  const h = Math.floor(sec/3600), m = Math.floor((sec%3600)/60), s = sec%60;
+  return `${pad(h)}:${pad(m)}:${pad(s)}`;
+}
+function nowStr() { return new Date().toLocaleTimeString('en-GB'); }
+function log(msg, cls='') {
+  const el = document.getElementById('logArea');
+  const ts = new Date().toLocaleTimeString('en-GB',{hour12:false});
+  el.innerHTML += `<div class="log-entry"><span class="log-ts">[${ts}]</span><span class="${cls}">${msg}</span></div>`;
+  el.scrollTop = el.scrollHeight;
+}
+function clearLog() { document.getElementById('logArea').innerHTML = ''; }
+
+/* ── Thread 1: Main Clock ───────────────────────────────────── */
+function startT1() {
+  if (state.t1.interval) return;
+  state.t1.running = true;
+  document.getElementById('dot1').classList.add('alive');
+  state.t1.interval = setInterval(() => {
+    const now = new Date();
+    const timeStr = now.toLocaleTimeString('en-GB',{hour12:false});
+    const dateStr = now.toLocaleDateString('en-GB',{weekday:'long',year:'numeric',month:'long',day:'numeric'}).toUpperCase();
+    document.getElementById('heroClock').textContent = timeStr;
+    document.getElementById('dateDisplay').textContent = dateStr;
+    document.getElementById('t1val').textContent = timeStr;
+    state.t1.ticks++;
+    document.getElementById('t1meta').textContent = `State: RUNNING · ticks: ${state.t1.ticks}`;
+    // Animate bar pulse
+    const bar = document.getElementById('t1bar');
+    bar.style.width = '0%';
+    setTimeout(() => bar.style.width = '100%', 50);
+  }, 1000);
+  log('Thread-1 [ClockThread] → RUNNING', 'log-c1');
+}
+function stopT1() {
+  clearInterval(state.t1.interval);
+  state.t1.interval = null;
+  state.t1.running = false;
+  document.getElementById('dot1').classList.remove('alive');
+  document.getElementById('t1meta').textContent = `State: STOPPED · ticks: ${state.t1.ticks}`;
+  log('Thread-1 [ClockThread] → STOPPED', 'log-c1');
+}
+
+/* ── Thread 2: Stopwatch ─────────────────────────────────────── */
+function startT2() {
+  if (state.t2.interval) return;
+  state.t2.running = true;
+  document.getElementById('dot2').classList.add('alive');
+  state.t2.interval = setInterval(() => {
+    state.t2.elapsed++;
+    document.getElementById('t2val').textContent = fmt(state.t2.elapsed);
+    document.getElementById('t2meta').textContent = `State: RUNNING · laps: ${state.t2.laps}`;
+    document.getElementById('t2bar').style.width = `${Math.min(100,(state.t2.elapsed % 60)/60*100)}%`;
+  }, 1000);
+  log('Thread-2 [StopwatchThread] → RUNNING', 'log-c2');
+}
+function stopT2() {
+  clearInterval(state.t2.interval); state.t2.interval = null;
+  document.getElementById('dot2').classList.remove('alive');
+  document.getElementById('t2meta').textContent = `State: PAUSED · laps: ${state.t2.laps}`;
+  log('Thread-2 [StopwatchThread] → PAUSED', 'log-c2');
+}
+function resetT2() {
+  stopT2(); state.t2.elapsed = 0; state.t2.laps = 0;
+  document.getElementById('t2val').textContent = '00:00:00';
+  document.getElementById('t2meta').textContent = 'State: IDLE · laps: 0';
+  document.getElementById('t2bar').style.width = '0%';
+  log('Thread-2 [StopwatchThread] → RESET', 'log-c2');
+}
+function lapT2() {
+  if (!state.t2.running) return;
+  state.t2.laps++;
+  log(`Thread-2 [StopwatchThread] LAP #${state.t2.laps}: ${fmt(state.t2.elapsed)}`, 'log-c2');
+}
+
+/* ── Thread 3: Alarm ─────────────────────────────────────────── */
+function setT3() {
+  const val = document.getElementById('alarmTime').value;
+  if (!val) return;
+  clearInterval(state.t3.interval);
+  state.t3.alarm = val;
+  state.t3.running = true;
+  document.getElementById('dot3').classList.add('alive');
+  document.getElementById('t3val').textContent = val + ':00';
+  document.getElementById('t3meta').textContent = `State: WATCHING · alarm @ ${val}`;
+  document.getElementById('t3bar').style.width = '50%';
+  state.t3.interval = setInterval(() => {
+    const now = new Date();
+    const hhmm = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+    if (hhmm === state.t3.alarm && now.getSeconds() === 0) {
+      ringAlarm();
+    }
+  }, 500);
+  log(`Thread-3 [AlarmThread] → WATCHING for ${val}`, 'log-c3');
+}
+function clearT3() {
+  clearInterval(state.t3.interval); state.t3.interval = null;
+  state.t3.alarm = null; state.t3.running = false;
+  document.getElementById('dot3').classList.remove('alive');
+  document.getElementById('t3val').textContent = '--:--:--';
+  document.getElementById('t3meta').textContent = 'State: IDLE · no alarm set';
+  document.getElementById('t3bar').style.width = '0%';
+  log('Thread-3 [AlarmThread] → CLEARED', 'log-c3');
+}
+function ringAlarm() {
+  const card = document.querySelector('.card.c3');
+  card.classList.add('ringing');
+  setTimeout(() => card.classList.remove('ringing'), 2000);
+  document.getElementById('t3meta').textContent = '🔔 ALARM FIRED!';
+  log('Thread-3 [AlarmThread] 🔔 ALARM FIRED!', 'log-c3');
+  clearT3();
+}
+
+/* ── Thread 4: Countdown ─────────────────────────────────────── */
+function updateT4Input() {
+  const h = parseInt(document.getElementById('th').value)||0;
+  const m = parseInt(document.getElementById('tm').value)||0;
+  const s = parseInt(document.getElementById('ts').value)||0;
+  state.t4.total = h*3600 + m*60 + s;
+  state.t4.remaining = state.t4.total;
+  document.getElementById('t4val').textContent = fmt(state.t4.remaining);
+}
+document.getElementById('th').addEventListener('input', updateT4Input);
+document.getElementById('tm').addEventListener('input', updateT4Input);
+document.getElementById('ts').addEventListener('input', updateT4Input);
+
+function startT4() {
+  if (state.t4.interval || state.t4.remaining <= 0) return;
+  state.t4.running = true;
+  document.getElementById('dot4').classList.add('alive');
+  state.t4.interval = setInterval(() => {
+    if (state.t4.remaining <= 0) { doneT4(); return; }
+    state.t4.remaining--;
+    document.getElementById('t4val').textContent = fmt(state.t4.remaining);
+    const pct = state.t4.total ? (state.t4.remaining / state.t4.total * 100) : 0;
+    document.getElementById('t4bar').style.width = pct + '%';
+    document.getElementById('t4meta').textContent = `State: RUNNING · ${state.t4.remaining}s left`;
+  }, 1000);
+  log(`Thread-4 [TimerThread] → RUNNING (${fmt(state.t4.remaining)} left)`, 'log-c4');
+}
+function stopT4() {
+  clearInterval(state.t4.interval); state.t4.interval = null;
+  document.getElementById('dot4').classList.remove('alive');
+  document.getElementById('t4meta').textContent = `State: PAUSED · ${state.t4.remaining}s left`;
+  log('Thread-4 [TimerThread] → PAUSED', 'log-c4');
+}
+function resetT4() {
+  stopT4(); updateT4Input();
+  document.getElementById('t4bar').style.width = '0%';
+  document.getElementById('t4meta').textContent = 'State: IDLE';
+  log('Thread-4 [TimerThread] → RESET', 'log-c4');
+}
+function doneT4() {
+  stopT4();
+  document.getElementById('t4meta').textContent = '✅ COUNTDOWN COMPLETE!';
+  document.getElementById('t4bar').style.width = '0%';
+  log('Thread-4 [TimerThread] ✅ COUNTDOWN COMPLETE!', 'log-c4');
+}
+
+/* ── Dispatcher ──────────────────────────────────────────────── */
+function threadAction(thread, action) {
+  const map = {
+    t1: { start: startT1, stop: stopT1 },
+    t2: { start: startT2, stop: stopT2, reset: resetT2, lap: lapT2 },
+    t3: { set: setT3, clear: clearT3 },
+    t4: { start: startT4, stop: stopT4, reset: resetT4 }
+  };
+  map[thread]?.[action]?.();
+}
+
+/* ── Code snippets ───────────────────────────────────────────── */
+const codes = {
+java: `<span class="cm">// Thread-Based Digital Clock — Java</span>
+<span class="kw">import</span> java.time.LocalTime;
+<span class="kw">import</span> java.time.format.DateTimeFormatter;
+
+<span class="kw">public class</span> <span class="tp">DigitalClock</span> <span class="kw">implements</span> <span class="tp">Runnable</span> {
+
+    <span class="kw">private volatile boolean</span> running = <span class="kw">true</span>;
+    <span class="kw">private final</span> <span class="tp">DateTimeFormatter</span> fmt =
+        <span class="tp">DateTimeFormatter</span>.<span class="fn">ofPattern</span>(<span class="st">"HH:mm:ss"</span>);
+
+    <span class="cm">// ── Thread run method ──────────────────────────</span>
+    <span class="kw">@Override</span>
+    <span class="kw">public void</span> <span class="fn">run</span>() {
+        <span class="kw">while</span> (running) {
+            <span class="tp">String</span> time = <span class="tp">LocalTime</span>.<span class="fn">now</span>().<span class="fn">format</span>(fmt);
+            <span class="tp">System</span>.out.<span class="fn">print</span>(<span class="st">"\\r⏱ "</span> + time);
+            <span class="kw">try</span> {
+                <span class="tp">Thread</span>.<span class="fn">sleep</span>(<span class="nm">1000</span>); <span class="cm">// 1-second tick</span>
+            } <span class="kw">catch</span> (<span class="tp">InterruptedException</span> e) {
+                <span class="tp">Thread</span>.<span class="fn">currentThread</span>().<span class="fn">interrupt</span>();
+                running = <span class="kw">false</span>;
+            }
+        }
+    }
+
+    <span class="kw">public void</span> <span class="fn">stop</span>() { running = <span class="kw">false</span>; }
+
+    <span class="cm">// ── Main: spawn and join thread ────────────────</span>
+    <span class="kw">public static void</span> <span class="fn">main</span>(<span class="tp">String</span>[] args)
+            <span class="kw">throws</span> <span class="tp">InterruptedException</span> {
+        <span class="tp">DigitalClock</span> clock = <span class="kw">new</span> <span class="tp">DigitalClock</span>();
+        <span class="tp">Thread</span> t = <span class="kw">new</span> <span class="tp">Thread</span>(clock, <span class="st">"ClockThread"</span>);
+        t.<span class="fn">setDaemon</span>(<span class="kw">true</span>);
+        t.<span class="fn">start</span>();                    <span class="cm">// Thread launched!</span>
+        <span class="tp">Thread</span>.<span class="fn">sleep</span>(<span class="nm">10000</span>);           <span class="cm">// run 10 seconds</span>
+        clock.<span class="fn">stop</span>();
+        t.<span class="fn">join</span>();                      <span class="cm">// wait for thread</span>
+    }
+}`,
+
+html: `<span class="cm">&lt;!-- Thread-Based Digital Clock — HTML/JS --&gt;</span>
+&lt;<span class="kw">div</span> <span class="hl">id</span>=<span class="st">"clock"</span>&gt;&lt;/<span class="kw">div</span>&gt;
+&lt;<span class="kw">div</span> <span class="hl">id</span>=<span class="st">"stopwatch"</span>&gt;&lt;/<span class="kw">div</span>&gt;
+
+&lt;<span class="kw">script</span>&gt;
+  <span class="cm">// ── Thread 1: Clock (setInterval = JS "thread") ──</span>
+  <span class="kw">const</span> <span class="fn">startClock</span> = () => {
+    <span class="tp">setInterval</span>(() => {
+      <span class="kw">const</span> now = <span class="kw">new</span> <span class="tp">Date</span>();
+      document.<span class="fn">getElementById</span>(<span class="st">'clock'</span>).textContent =
+        now.<span class="fn">toLocaleTimeString</span>(<span class="st">'en-GB'</span>);
+    }, <span class="nm">1000</span>); <span class="cm">// 1-second tick</span>
+  };
+
+  <span class="cm">// ── Thread 2: Stopwatch ────────────────────────</span>
+  <span class="kw">let</span> elapsed = <span class="nm">0</span>;
+  <span class="kw">let</span> swInterval = <span class="kw">null</span>;
+
+  <span class="kw">const</span> <span class="fn">startStopwatch</span> = () => {
+    swInterval = <span class="tp">setInterval</span>(() => {
+      elapsed++;
+      <span class="kw">const</span> h = <span class="tp">Math</span>.<span class="fn">floor</span>(elapsed / <span class="nm">3600</span>);
+      <span class="kw">const</span> m = <span class="tp">Math</span>.<span class="fn">floor</span>(elapsed % <span class="nm">3600</span> / <span class="nm">60</span>);
+      <span class="kw">const</span> s = elapsed % <span class="nm">60</span>;
+      document.<span class="fn">getElementById</span>(<span class="st">'stopwatch'</span>).textContent =
+        \`\${h}:\${m}:\${s}\`;
+    }, <span class="nm">1000</span>);
+  };
+
+  <span class="kw">const</span> <span class="fn">stopStopwatch</span> = () =>
+    <span class="fn">clearInterval</span>(swInterval);
+
+  <span class="cm">// ── Web Worker (true background thread) ──────</span>
+  <span class="kw">const</span> worker = <span class="kw">new</span> <span class="tp">Worker</span>(
+    <span class="tp">URL</span>.<span class="fn">createObjectURL</span>(<span class="kw">new</span> <span class="tp">Blob</span>([
+      <span class="st">\`setInterval(() => postMessage(Date.now()), 1000)\`</span>
+    ]))
+  );
+  worker.<span class="fn">onmessage</span> = e => console.<span class="fn">log</span>(<span class="st">'Worker tick:'</span>, e.data);
+
+  <span class="fn">startClock</span>();
+  <span class="fn">startStopwatch</span>();
+&lt;/<span class="kw">script</span>&gt;`,
+
+css: `<span class="cm">/* Thread-Based Digital Clock — CSS */</span>
+<span class="cm">/* Styling for .clock-hero, .card, thread indicators */</span>
+
+<span class="tp">:root</span> {
+  --bg:      <span class="nm">#05080f</span>;
+  --accent1: <span class="nm">#00e5ff</span>;  <span class="cm">/* Main Clock cyan  */</span>
+  --accent2: <span class="nm">#76ff03</span>;  <span class="cm">/* Stopwatch lime   */</span>
+  --accent3: <span class="nm">#ff6d00</span>;  <span class="cm">/* Alarm amber      */</span>
+  --accent4: <span class="nm">#d500f9</span>;  <span class="cm">/* Timer violet     */</span>
+  --glow: <span class="nm">0 0 12px</span> currentColor;
+}
+
+<span class="cm">/* ── Hero clock display ──────────────────────── */</span>
+<span class="tp">.clock-hero</span> {
+  font-family: <span class="st">'Share Tech Mono'</span>, monospace;
+  font-size: clamp(<span class="nm">3rem</span>, <span class="nm">12vw</span>, <span class="nm">7rem</span>);
+  color: var(--accent1);
+  text-shadow: var(--glow);
+  letter-spacing: <span class="nm">0.08em</span>;
+  animation: <span class="fn">blink-colon</span> <span class="nm">1s</span> step-end infinite;
+}
+
+<span class="cm">/* ── Pulsing status dot ──────────────────────── */</span>
+<span class="tp">.status-dot.alive</span> {
+  background: var(--accent1);
+  box-shadow: var(--glow);
+  animation: <span class="fn">pulse-dot</span> <span class="nm">1.2s</span> ease-in-out infinite;
+}
+
+<span class="tp">@keyframes</span> <span class="fn">pulse-dot</span> {
+  <span class="nm">0%</span>, <span class="nm">100%</span> { opacity: <span class="nm">1</span>;   transform: scale(<span class="nm">1</span>);   }
+  <span class="nm">50%</span>       { opacity: <span class="nm">0.4</span>; transform: scale(<span class="nm">0.7</span>); }
+}
+
+<span class="cm">/* ── Thread activity bar ─────────────────────── */</span>
+<span class="tp">.activity-fill</span> {
+  height: <span class="nm">4px</span>;
+  border-radius: <span class="nm">2px</span>;
+  transition: width <span class="nm">0.9s</span> linear;
+}
+
+<span class="cm">/* ── Alarm ring shake ────────────────────────── */</span>
+<span class="tp">@keyframes</span> <span class="fn">alarm-ring</span> {
+  <span class="nm">0%</span>,<span class="nm">100%</span> { transform: translateX(<span class="nm">0</span>);    }
+  <span class="nm">20%</span>      { transform: translateX(<span class="nm">-6px</span>); }
+  <span class="nm">40%</span>      { transform: translateX(<span class="nm">6px</span>);  }
+}
+<span class="tp">.ringing</span> {
+  animation: <span class="fn">alarm-ring</span> <span class="nm">0.5s</span> ease <span class="nm">3</span>;
+}`,
+
+python: `<span class="cm"># Thread-Based Digital Clock — Python</span>
+<span class="kw">import</span> threading, time
+<span class="kw">from</span> datetime <span class="kw">import</span> datetime
+
+stop_event = threading.<span class="fn">Event</span>()
+
+<span class="cm"># ── Thread 1: Clock ────────────────────────────</span>
+<span class="kw">def</span> <span class="fn">clock_worker</span>():
+    <span class="kw">while not</span> stop_event.<span class="fn">is_set</span>():
+        ts = datetime.<span class="fn">now</span>().<span class="fn">strftime</span>(<span class="st">"%H:%M:%S"</span>)
+        print(<span class="kw">f</span><span class="st">"\\r⏱ {ts}"</span>, end=<span class="st">""</span>, flush=<span class="kw">True</span>)
+        stop_event.<span class="fn">wait</span>(timeout=<span class="nm">1</span>)  <span class="cm"># sleeps 1s</span>
+
+<span class="cm"># ── Thread 2: Stopwatch ────────────────────────</span>
+elapsed = <span class="nm">0</span>
+<span class="kw">def</span> <span class="fn">stopwatch_worker</span>():
+    <span class="kw">global</span> elapsed
+    <span class="kw">while not</span> stop_event.<span class="fn">is_set</span>():
+        elapsed += <span class="nm">1</span>
+        h, rem = <span class="fn">divmod</span>(elapsed, <span class="nm">3600</span>)
+        m, s   = <span class="fn">divmod</span>(rem, <span class="nm">60</span>)
+        stop_event.<span class="fn">wait</span>(timeout=<span class="nm">1</span>)
+
+<span class="cm"># ── Thread 3: Alarm ────────────────────────────</span>
+<span class="kw">def</span> <span class="fn">alarm_worker</span>(alarm_time: str):
+    <span class="kw">while not</span> stop_event.<span class="fn">is_set</span>():
+        now = datetime.<span class="fn">now</span>().<span class="fn">strftime</span>(<span class="st">"%H:%M"</span>)
+        <span class="kw">if</span> now == alarm_time:
+            print(<span class="st">"\\n🔔 ALARM!"</span>)
+            <span class="kw">break</span>
+        stop_event.<span class="fn">wait</span>(timeout=<span class="nm">30</span>)
+
+<span class="cm"># ── Launch all threads ─────────────────────────</span>
+<span class="kw">if</span> __name__ == <span class="st">"__main__"</span>:
+    t1 = threading.<span class="tp">Thread</span>(target=clock_worker,
+                           name=<span class="st">"ClockThread"</span>,
+                           daemon=<span class="kw">True</span>)
+    t2 = threading.<span class="tp">Thread</span>(target=stopwatch_worker,
+                           name=<span class="st">"StopwatchThread"</span>,
+                           daemon=<span class="kw">True</span>)
+    t3 = threading.<span class="tp">Thread</span>(target=alarm_worker,
+                           args=(<span class="st">"08:00"</span>,),
+                           name=<span class="st">"AlarmThread"</span>,
+                           daemon=<span class="kw">True</span>)
+    <span class="kw">for</span> t <span class="kw">in</span> (t1, t2, t3):
+        t.<span class="fn">start</span>()
+    time.<span class="fn">sleep</span>(<span class="nm">10</span>)
+    stop_event.<span class="fn">set</span>()   <span class="cm"># stop all threads</span>`,
+
+cpp: `<span class="cm">// Thread-Based Digital Clock — C++ (C++17)</span>
+<span class="cm">// Compile: g++ -std=c++17 clock.cpp -o clock -lpthread</span>
+
+<span class="kw">#include</span> <span class="st">&lt;iostream&gt;</span>
+<span class="kw">#include</span> <span class="st">&lt;thread&gt;</span>
+<span class="kw">#include</span> <span class="st">&lt;atomic&gt;</span>
+<span class="kw">#include</span> <span class="st">&lt;chrono&gt;</span>
+<span class="kw">#include</span> <span class="st">&lt;ctime&gt;</span>
+
+std::<span class="tp">atomic</span>&lt;<span class="kw">bool</span>&gt; running{<span class="kw">true</span>};
+
+<span class="cm">// ── Helper: get formatted time ────────────────</span>
+<span class="tp">std::string</span> <span class="fn">getTime</span>() {
+    <span class="kw">auto</span> now = std::chrono::<span class="tp">system_clock</span>::<span class="fn">now</span>();
+    std::<span class="tp">time_t</span> t =
+        std::chrono::<span class="tp">system_clock</span>::<span class="fn">to_time_t</span>(now);
+    <span class="kw">char</span> buf[<span class="nm">9</span>];
+    std::<span class="fn">strftime</span>(buf, <span class="nm">9</span>, <span class="st">"%H:%M:%S"</span>,
+                  std::<span class="fn">localtime</span>(&t));
+    <span class="kw">return</span> buf;
+}
+
+<span class="cm">// ── Thread 1: Clock ────────────────────────────</span>
+<span class="kw">void</span> <span class="fn">clockThread</span>() {
+    <span class="kw">while</span> (running.<span class="fn">load</span>()) {
+        std::cout << <span class="st">"\\r⏱ "</span> << <span class="fn">getTime</span>()
+                  << std::flush;
+        std::this_thread::<span class="fn">sleep_for</span>(
+            std::chrono::<span class="fn">seconds</span>(<span class="nm">1</span>));
+    }
+}
+
+<span class="cm">// ── Thread 2: Stopwatch ────────────────────────</span>
+<span class="kw">void</span> <span class="fn">stopwatchThread</span>(<span class="kw">int</span> duration) {
+    <span class="kw">for</span> (<span class="kw">int</span> i = <span class="nm">0</span>; i &lt;= duration
+         && running.<span class="fn">load</span>(); ++i) {
+        std::this_thread::<span class="fn">sleep_for</span>(
+            std::chrono::<span class="fn">seconds</span>(<span class="nm">1</span>));
+    }
+}
+
+<span class="cm">// ── Main: spawn threads ────────────────────────</span>
+<span class="kw">int</span> <span class="fn">main</span>() {
+    std::<span class="tp">thread</span> t1(<span class="fn">clockThread</span>);
+    std::<span class="tp">thread</span> t2(<span class="fn">stopwatchThread</span>, <span class="nm">10</span>);
+
+    std::cout << <span class="st">"Threads: t1="</span> << t1.<span class="fn">get_id</span>()
+              << <span class="st">" t2="</span> << t2.<span class="fn">get_id</span>() << <span class="st">"\\n"</span>;
+
+    std::this_thread::<span class="fn">sleep_for</span>(
+        std::chrono::<span class="fn">seconds</span>(<span class="nm">11</span>));
+
+    running.<span class="fn">store</span>(<span class="kw">false</span>); <span class="cm">// stop all</span>
+    t1.<span class="fn">join</span>(); t2.<span class="fn">join</span>();  <span class="cm">// wait</span>
+    <span class="kw">return</span> <span class="nm">0</span>;
+}`
+};
+
+function showTab(lang) {
+  document.querySelectorAll('.tab').forEach(t =>
+    t.classList.toggle('active', t.dataset.lang === lang));
+  document.getElementById('codeContent').innerHTML = codes[lang];
+}
+
+/* ── Init ────────────────────────────────────────────────────── */
+showTab('java');
+startT1();
+log('System initialized · 4 threads registered', 'log-c1');
+log('Thread-1 [ClockThread] auto-started', 'log-c1');
+</script>
+</body>
+</html>
